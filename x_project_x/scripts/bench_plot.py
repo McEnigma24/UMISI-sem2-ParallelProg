@@ -20,36 +20,119 @@ import matplotlib.pyplot as plt
 
 WANTED_AGGREGATES = ("mean", "median", "stddev", "cv")
 
+MATRIX_BENCH_FAMILIES = frozenset(
+    {
+        "BM_matrix_square_multiply",
+        "BM_matrix_multiply_row_by_column",
+        "BM_attention",
+    }
+)
+
+FAMILY_LABELS = {
+    "BM_matrix_square_multiply": "mnożenie (N×N)·(N×N)",
+    "BM_matrix_multiply_row_by_column": "K(N×N)·Q(N×1)",
+    "BM_attention": "attention",
+}
+
+BYTES_PER_FLOAT = 4
+
 
 def size_from_run_name(run_name):
-    """Z 'BM_x/72/min_time:0.050/repeats:10' wyciaga 72 - pierwszy czlon liczbowy."""
+    """Z 'BM_x/72/...' albo 'BM_x/N:1024/...' wyciaga rozmiar N na osi X."""
     for part in run_name.split("/")[1:]:
         if part.isdigit():
             return int(part)
+        if ":" in part:
+            suffix = part.split(":", 1)[1]
+            if suffix.isdigit():
+                return int(suffix)
     return None
+
+
+def peak_buffer_bytes(family, n):
+    """Szacunek buforów float utrzymywanych w pętli (bez narzutu std::vector)."""
+    nf = n * n
+    if family == "BM_matrix_square_multiply":
+        return 3 * nf * BYTES_PER_FLOAT
+    if family == "BM_matrix_multiply_row_by_column":
+        return (2 * nf + 2 * n) * BYTES_PER_FLOAT
+    if family == "BM_attention":
+        return (2 * nf + 4 * n) * BYTES_PER_FLOAT
+    return 0
+
+
+def counter_value_to_bytes(entry, key):
+    """Odczyt licznika z wiersza JSON (B lub KiB w nazwie pola)."""
+    if key not in entry:
+        return None
+    value = float(entry[key])
+    unit_key = f"{key}_unit"
+    unit = entry.get(unit_key, "")
+    if unit == "KiB":
+        return value * 1024.0
+    if unit == "MiB":
+        return value * 1024.0 * 1024.0
+    if unit == "kB":
+        return value * 1000.0
+    return value
 
 
 def load_measurements(json_path):
     with open(json_path, encoding="utf-8") as handle:
         raw = json.load(handle)
 
-    families = OrderedDict()  # nazwa benchmarku -> { N -> { agregat -> wartosc } }
+    families = OrderedDict()
+    memory_mib = OrderedDict()
     unit = "ns"
 
     for entry in raw.get("benchmarks", []):
         aggregate = entry.get("aggregate_name")
-        if aggregate not in WANTED_AGGREGATES:
-            continue  # pojedyncze przebiegi pomijamy, interesuja nas statystyki
+        family = entry["run_name"].split("/")[0]
+        if family not in MATRIX_BENCH_FAMILIES:
+            continue
 
         size = size_from_run_name(entry["run_name"])
         if size is None:
-            continue  # benchmark bez argumentu rozmiaru nie ma czego odlozyc na osi X
+            continue
 
-        family = entry["run_name"].split("/")[0]
+        if entry.get("run_type") != "iteration" or entry.get("aggregate_name"):
+            pass
+        else:
+            rss = counter_value_to_bytes(entry, "rss_B") or counter_value_to_bytes(entry, "rss")
+            peak_buf = counter_value_to_bytes(entry, "peak_buf_B") or counter_value_to_bytes(entry, "peak_buf")
+            slot = memory_mib.setdefault(family, {}).setdefault(size, {"rss": [], "peak_buf": []})
+            if rss is not None and rss > 0:
+                slot["rss"].append(rss)
+            if peak_buf is not None and 0 < peak_buf < 16 * 1024 * 1024 * 1024:
+                slot["peak_buf"].append(peak_buf)
+
+        if aggregate not in WANTED_AGGREGATES:
+            continue
+
         unit = entry.get("time_unit", unit)
         families.setdefault(family, {}).setdefault(size, {})[aggregate] = entry["real_time"]
 
-    return families, unit, raw.get("context", {})
+    memory_mib_flat = OrderedDict()
+    for family in families:
+        memory_mib_flat[family] = {}
+        raw_slots = memory_mib.get(family, {})
+        for size in families[family]:
+            slot = raw_slots.get(size, {})
+            rss_list = slot.get("rss", [])
+            peak_list = slot.get("peak_buf", [])
+            model_mib = peak_buffer_bytes(family, size) / (1024.0 * 1024.0)
+            if rss_list:
+                memory_mib_flat[family][size] = max(rss_list) / (1024.0 * 1024.0)
+            elif peak_list:
+                peak_b = max(peak_list)
+                ratio = peak_b / max(model_mib * 1024 * 1024, 1)
+                memory_mib_flat[family][size] = (
+                    model_mib if ratio > 4 or ratio < 0.25 else peak_b / (1024.0 * 1024.0)
+                )
+            else:
+                memory_mib_flat[family][size] = model_mib
+
+    return families, memory_mib_flat, unit, raw.get("context", {})
 
 
 def human_bytes(value):
@@ -61,7 +144,6 @@ def human_bytes(value):
 
 
 def context_caption(context):
-    """Jednolinijkowy opis maszyny - bez tego wykres nic nie znaczy."""
     bits = []
 
     if context.get("host_name"):
@@ -90,16 +172,40 @@ def context_caption(context):
 
 
 def short_name(family):
+    if family in FAMILY_LABELS:
+        return FAMILY_LABELS[family]
     return family[3:] if family.startswith("BM_") else family
 
 
-def print_table(families, unit):
+def configure_matrix_xticks(axes, families):
+    all_sizes = sorted({size for by_size in families.values() for size in by_size})
+    if not all_sizes:
+        return
+    for axis in axes:
+        axis.set_xscale("linear")
+        axis.set_xticks(all_sizes)
+        axis.set_xticklabels([str(s) for s in all_sizes])
+
+
+def symmetric_stddev_bars(means, stddevs):
+    """Wąsy góra/dół = ±stddev (dół obcięty, żeby na log nie zejść <= 0)."""
+    lower = []
+    upper = []
+    for mean, std in zip(means, stddevs):
+        floor = max(mean * 1e-9, 1e-12)
+        lower.append(min(std, max(0.0, mean - floor)))
+        upper.append(std)
+    return lower, upper
+
+
+def print_table(families, memory_mib, unit):
     names = list(families)
     sizes = sorted({size for by_size in families.values() for size in by_size})
     column = 26
 
     print(f"\nSredni czas jednej operacji [{unit}] - mean +/- stddev z powtorzen\n")
     print("N".ljust(6) + "".join(short_name(name).ljust(column) for name in names))
+    print("(N = bok macierzy: init_sizes(N, N))\n")
 
     for size in sizes:
         row = str(size).ljust(6)
@@ -111,9 +217,19 @@ def print_table(families, unit):
             row += cell.ljust(column)
         print(row)
 
+    print("\nSzac. pamiec [MiB] (RSS z benchmarku albo peak_buf)\n")
+    print("N".ljust(6) + "".join(short_name(name).ljust(column) for name in names))
+    for size in sizes:
+        row = str(size).ljust(6)
+        for name in names:
+            mib = memory_mib.get(name, {}).get(size)
+            cell = f"{mib:.2f}" if mib is not None else "-"
+            row += cell.ljust(column)
+        print(row)
 
-def plot(families, unit, context, png_path):
-    figure, (axis_time, axis_noise) = plt.subplots(1, 2, figsize=(13.5, 5.2))
+
+def plot(families, memory_mib, unit, context, png_path):
+    figure, (axis_time, axis_mem) = plt.subplots(1, 2, figsize=(13.5, 5.2))
 
     for family, by_size in families.items():
         sizes = sorted(by_size)
@@ -121,24 +237,41 @@ def plot(families, unit, context, png_path):
 
         means = [by_size[size].get("mean", 0.0) for size in sizes]
         stddevs = [by_size[size].get("stddev", 0.0) for size in sizes]
-        # cv w JSON-ie to ulamek (stddev/mean), na wykresie chcemy procenty
-        cvs = [by_size[size].get("cv", 0.0) * 100.0 for size in sizes]
+        err_lo, err_hi = symmetric_stddev_bars(means, stddevs)
 
-        axis_time.errorbar(sizes, means, yerr=stddevs, marker="o", capsize=3, label=label)
-        axis_noise.plot(sizes, cvs, marker="o", label=label)
+        axis_time.errorbar(
+            sizes,
+            means,
+            yerr=[err_lo, err_hi],
+            fmt="o-",
+            linewidth=1.4,
+            markersize=7,
+            capsize=5,
+            capthick=1.4,
+            elinewidth=1.4,
+            markeredgewidth=1.0,
+            label=label,
+        )
 
-    axis_time.set_title("Koszt jednej operacji w funkcji rozmiaru tablicy")
-    axis_time.set_xlabel("Rozmiar tablicy N [liczba rekordow]")
-    axis_time.set_ylabel(f"Czas - mean +/- stddev [{unit}]")
-    axis_time.set_yscale("log")  # bez tego wariant o stalym koszcie zlewa sie z osia
+        mem_sizes = sorted(memory_mib.get(family, {}))
+        mem_vals = [memory_mib[family][s] for s in mem_sizes]
+        axis_mem.plot(mem_sizes, mem_vals, marker="s", linewidth=1.4, markersize=6, label=label)
 
-    axis_noise.set_title("Powtarzalnosc pomiaru")
-    axis_noise.set_xlabel("Rozmiar tablicy N [liczba rekordow]")
-    axis_noise.set_ylabel("cv = stddev / mean [%]")
+    axis_time.set_title("Matrix — czas (wąsy: ±1 stddev z powtórzeń)")
+    axis_time.set_xlabel("N — bok macierzy (WIDTH × HEIGHT = N × N)")
+    axis_time.set_ylabel(f"Czas — środek wąsa = mean [{unit}]")
+    axis_time.set_yscale("log")
 
-    for axis in (axis_time, axis_noise):
+    axis_mem.set_title("Pamięć — max RSS procesu (albo szac. buforów float)")
+    axis_mem.set_xlabel("N — bok macierzy (WIDTH × HEIGHT = N × N)")
+    axis_mem.set_ylabel("Pamiec [MiB]")
+    axis_mem.set_yscale("log")
+
+    configure_matrix_xticks((axis_time, axis_mem), families)
+
+    for axis in (axis_time, axis_mem):
         axis.grid(True, which="both", linewidth=0.3, alpha=0.5)
-        axis.legend()
+        axis.legend(fontsize=8)
 
     figure.suptitle(context_caption(context), fontsize=9, y=0.02)
     figure.tight_layout(rect=(0, 0.04, 1, 1))
@@ -151,18 +284,18 @@ def main(argv):
         return 2
 
     json_path, png_path = argv[1], argv[2]
-    families, unit, context = load_measurements(json_path)
+    families, memory_mib, unit, context = load_measurements(json_path)
 
     if not families:
         print(
-            "bench_plot.py - brak agregatow z argumentem rozmiaru "
-            "(potrzebne ->Range()/->DenseRange() razem z ->Repetitions())",
+            "bench_plot.py - brak agregatow macierzowych (BM_matrix_*, BM_attention) "
+            "z ->Range(N) i ->Repetitions(); zbuduj: ./docker/compile.sh -b, potem ./docker/run.sh -b",
             file=sys.stderr,
         )
         return 1
 
-    print_table(families, unit)
-    plot(families, unit, context, png_path)
+    print_table(families, memory_mib, unit)
+    plot(families, memory_mib, unit, context, png_path)
     print(f"\nWykres: {png_path}\n")
     return 0
 

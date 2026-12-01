@@ -8,6 +8,10 @@
 set -eo pipefail
 # set -x
 
+# W CI / agent shell bez TTY `clear` zwraca != 0 i wywala skrypt (errexit).
+clear() { command clear "$@" 2>/dev/null || true; }
+export -f clear
+
 PACKAGES=(
     docker-compose-v2
     docker

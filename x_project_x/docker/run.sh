@@ -1,12 +1,63 @@
 #!/bin/bash
 source config
 
+run_benchmark=0
+compile_args=()
+for arg in "$@"; do
+    case "$arg" in
+        -b) run_benchmark=1; compile_args+=("$arg") ;;
+        -c|-t|-l) compile_args+=("$arg") ;;
+        *)
+            echo "run.sh: nieznana flaga '$arg' (dostępne: -b -c -t -l)" >&2
+            exit 1
+            ;;
+    esac
+done
+
 # Wariant "na repo": kontener dostaje dokładnie ten sam mount co dev-env i uruchamia
 # binarkę, która już leży w repo. input/, output/ i log/ to te prawdziwe katalogi
 # z dysku, więc widać efekty od razu, bez wchodzenia do obrazu.
 # Wariant izolowany (wszystko wkopiowane do obrazu) -> docker/run_isolated.sh
 
-./docker/compile.sh "$@" || exit 1
+./docker/compile.sh "${compile_args[@]}" || exit 1
+
+if [ "$run_benchmark" -eq 1 ]; then
+    clear
+    create_dir "$DIR_BENCH_RESULTS"
+    clear_file "$LOG_run"
+
+    if [ ! -x "$DIR_BUILD/bench.bexe" ]; then
+        echo "❌ FAILED - brak $DIR_BUILD/bench.bexe (zbuduj: ./docker/compile.sh -b)"
+        exit 1
+    fi
+
+    DOCKER_DEV="${DOCKER_IMG_PREFIX}dev-env"
+
+    set +euo pipefail
+    docker run --rm \
+        "${DOCKER_GPU[@]}" \
+        "${DOCKER_HOST_USER[@]}" \
+        -v "$(pwd):/workspace" \
+        -w /workspace \
+        --env LD_LIBRARY_PATH="/usr/local/cuda/lib64:/usr/local/nvidia/lib:/usr/local/nvidia/lib64" \
+        --env MPLCONFIGDIR=/tmp/matplotlib \
+        "$DOCKER_DEV" \
+        bash -lc "
+            set -eo pipefail
+            bench_json=\"$DIR_BENCH_RESULTS/bench.json\"
+            bench_plot=\"$DIR_BENCH_RESULTS/bench.png\"
+            ./build/bench.bexe --benchmark_out=\"\$bench_json\" --benchmark_out_format=json
+            python3 scripts/bench_plot.py \"\$bench_json\" \"\$bench_plot\"
+        " 2>&1 | tee "$LOG_run"
+    bench_status=${PIPESTATUS[0]}
+    if [ "$bench_status" -ne 0 ]; then
+        echo "❌ FAILED - benchmark w kontenerze (kod $bench_status)"
+        exit 1
+    fi
+
+    echo -e "\n✅ SUCCESS — JSON: $PATH_BENCH_JSON\n         PNG:  $PATH_BENCH_PLOT"
+    exit 0
+fi
 
 # Obraz to gołe runtime-base, czyli to samo środowisko co runner, tylko bez COPY.
 # Dzięki temu nie trzeba przebudowywać obrazu po każdej zmianie kodu,

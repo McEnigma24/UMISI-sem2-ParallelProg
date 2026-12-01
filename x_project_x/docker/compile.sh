@@ -17,7 +17,11 @@ docker image prune -f
 # RUN #
 clear; # clearing docker build logs
 clear_dir "$DIR_LOG"; set +euo pipefail # allowing script to run after errors
-docker run --rm -it \
+docker_run_tty=()
+if [ -t 0 ] && [ -t 1 ]; then
+    docker_run_tty=(-it)
+fi
+docker run --rm "${docker_run_tty[@]}" \
   "${DOCKER_GPU[@]}" \
   "${DOCKER_HOST_USER[@]}" \
   -v "$(pwd):/workspace" \
