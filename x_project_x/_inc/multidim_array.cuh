@@ -247,8 +247,17 @@ public:
 
         void transpose()
         {
-            if(HEIGHT == WIDTH)
+            if( (HEIGHT == 1) || (WIDTH == 1) )
+            {
+                reasign_dimentions(HEIGHT, WIDTH); // just change dimentions //
+                return;
+            }
+
+            if( HEIGHT == WIDTH )
+            {
                 transpose_square_matrix();
+                return;
+            }
 
             transpose_with_new_matrix();
         }
@@ -368,13 +377,12 @@ public:
         }
     }
 
-    void apply_to_all(lambda)
+    template <typename Fn>
+    void apply_to_all(Fn&& fn)
     {
         for (u64 y = 0; y < HEIGHT; ++y)
-        for (u64 x = 0; x < WIDTH; ++x)
-        {
-            *(this->get(x, y)) = lambda(*(this->get(x, y))) outputs modified value
-        }
+            for (u64 x = 0; x < WIDTH; ++x)
+                *this->get(x, y) = fn(*this->get(x, y));
     }
 
     // template <typename U>
@@ -400,22 +408,26 @@ struct KVCache
 
 void attention(const KVCache<int>& kv_cache, Matrix<int>& Q)
 {
-    attention_matrix.init_size(Q.get_width());
+    const auto dim_size = Q.get_width();
+    attention_matrix.init_size(kv_cache.K.get_height());
     Q.transpose();
 
     // KVCache already has values from CURRENT TOKEN //
     auto attention_vector = kv_cache.K.multiply_row_by_column(Q);
-    //        n x 1                n x d                    d x 1
+    //        T x 1                T x d                    d x 1
 
     // divide by sqrt(dim_size) //
-
-
+    attention_vector->apply_to_all([dim_size](int v){ return v / std::sqrt(dim_size); });
 
     // softmax on the attention_vector //
+    attention_vector.softmax_in_column();
 
+    // multiply whole V of PastToken by scaling factor -> vector with weighted sum of each dimention //
+    attention_vector.transpose();
+    // T x 1   ->   1 x T
 
-    // multiply whole V of PastToken by scaling factor //
-
+    auto weighted_sum_vector = attention_vector.multiply_row_by_column(kv_cache.V);
+    //         1 x d                 1 x T                                    T x d
 }
 
 
