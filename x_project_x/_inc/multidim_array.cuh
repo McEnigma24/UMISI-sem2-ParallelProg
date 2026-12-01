@@ -2,6 +2,8 @@
 
 #include "__preprocessor__.h"
 #include <algorithm>
+#include <fstream>
+#include <cmath>
 #include <span>
 #include <optional>
 #include <sstream>
@@ -10,13 +12,13 @@
 // #define BOUND_CHECKS_MATRIX(...) __VA_ARGS__
 #define BOUND_CHECKS_MATRIX(...)
 
-template <typename T_ours>
+template <typename T>
 class Matrix
 {
     u64 WIDTH;
     u64 HEIGHT;
     u64 DEPTH;
-    vector<T_ours> buffer;
+    vector<T> buffer;
 
     bool bound_check(u64 x, u64 y, u64 z) const { return ((0 <= x && x < WIDTH) && (0 <= y && y < HEIGHT) && (0 <= z && z < DEPTH)) && bound_check(to_d1(x, y, z)); }
     bool bound_check(u64 x, u64 y) const { return ((0 <= x && x < WIDTH) && (0 <= y && y < HEIGHT)) && bound_check(to_d1(x, y)); }
@@ -27,11 +29,26 @@ class Matrix
 
 public:
 
+    Matrix() : WIDTH(0), HEIGHT(0), DEPTH(0) {}
+
+    Matrix(const Matrix& other)
+    {
+        if(
+            this->WIDTH == 0 ||
+            this->HEIGHT == 0 ||
+            this->DEPTH == 0
+        ) FATAL_ERROR("error");
+
+        this->WIDTH = other.WIDTH;
+        this->HEIGHT = other.HEIGHT;
+        this->DEPTH = other.DEPTH;
+
+        this->buffer = other.buffer;
+    }
+
     #if 1
 
-        Matrix() : WIDTH(0), HEIGHT(0), DEPTH(0) {}
-
-        void fill(T_ours value = T_ours{})
+        void fill(T value = T{})
         {
             std::fill(buffer.begin(), buffer.end(), value);
         }
@@ -59,40 +76,40 @@ public:
         u64 get_depth() const { return DEPTH; }
         u64 get_total_number() const { return buffer.size(); }
 
-        const T_ours* get(u64 x, u64 y, u64 z) const
+        const T* get(u64 x, u64 y, u64 z) const
         {
             BOUND_CHECKS_MATRIX(if (!bound_check(x, y, z)) FATAL_ERROR("accesing beyond vector bounds");)
             return &buffer[to_d1(x, y, z)];
         }
 
-        T_ours* get(u64 x, u64 y, u64 z)
+        T* get(u64 x, u64 y, u64 z)
         {
-            return const_cast<T_ours*>(static_cast<const Matrix*>(this)->get(x, y, z));
+            return const_cast<T*>(static_cast<const Matrix*>(this)->get(x, y, z));
         }
 
-        const T_ours* get(u64 x, u64 y) const
+        const T* get(u64 x, u64 y) const
         {
             BOUND_CHECKS_MATRIX(if (!bound_check(x, y)) FATAL_ERROR("accesing beyond vector bounds");)
             return &buffer[to_d1(x, y)];
         }
 
-        T_ours* get(u64 x, u64 y)
+        T* get(u64 x, u64 y)
         {
-            return const_cast<T_ours*>(static_cast<const Matrix*>(this)->get(x, y));
+            return const_cast<T*>(static_cast<const Matrix*>(this)->get(x, y));
         }
 
-        const T_ours* get(u64 x) const
+        const T* get(u64 x) const
         {
             BOUND_CHECKS_MATRIX(if (!(x < buffer.size())) FATAL_ERROR("accesing beyond vector bounds");)
             return &buffer[x];
         }
 
-        T_ours* get(u64 x)
+        T* get(u64 x)
         {
-            return const_cast<T_ours*>(static_cast<const Matrix*>(this)->get(x));
+            return const_cast<T*>(static_cast<const Matrix*>(this)->get(x));
         }
 
-        std::span<const T_ours> get_span() { return std::span<const T_ours>(buffer); }
+        std::span<const T> get_span() { return std::span<const T>(buffer); }
 
         template <typename U>
         bool can_multiply_row_by_column(const Matrix<U>& other) const
@@ -106,7 +123,7 @@ public:
             return (this->get_columns() == other.get_columns()) && (this->get_rows() == other.get_rows());
         }
 
-        static int string_width(const T_ours& value)
+        static int string_width(const T& value)
         {
             std::ostringstream oss;
             oss << value;
@@ -183,31 +200,64 @@ public:
             *(this->get(x2, y2)) = tmp;
         }
 
-        void transpose()
+        void swap(T& v1, T& v2)
         {
-            // change values
+            auto tmp = v1;
+            v1 = v2;
+            v2 = tmp;
+        }
+
+        void transpose_square_matrix()
+        {
+            // change values //
             for (u64 y = 0; y < HEIGHT; ++y)
             {
                 for (u64 x = y+1; x < WIDTH; ++x)
                 {
-                    // swap()
+                    swap(x, y, y, x);
 
-                    varr(x);
-                    varr(y);
-                    linee("   ")
+                    // varr(x);
+                    // varr(y);
+                    // linee("   ")
                 }
-                nline;
+                // nline;
             }
+            reasign_dimentions(HEIGHT, WIDTH); // change dimentions //
+        }
 
+        void transpose_with_new_matrix()
+        {
+            Matrix<T> old_copy(*this);
+            reasign_dimentions(HEIGHT, WIDTH); // change dimentions //
 
-            reasign_dimentions(HEIGHT, WIDTH); // change dimentions
+            // change values //
+            for (u64 y = 0; y < HEIGHT; ++y)
+            {
+                for (u64 x = 0; x < WIDTH; ++x)
+                {
+                    swap(*(this->get(x, y)), *(old_copy.get(y, x)));
+
+                    // varr(x);
+                    // varr(y);
+                    // linee("   ")
+                }
+                // nline;
+            }
+        }
+
+        void transpose()
+        {
+            if(HEIGHT == WIDTH)
+                transpose_square_matrix();
+
+            transpose_with_new_matrix();
         }
 
     #endif
 
 public:
 
-    #define product_t std::common_type_t<T_ours, U>
+    #define product_t std::common_type_t<T, U>
 
     template <typename U>
     std::optional<Matrix<product_t>> multiply_row_by_column(const Matrix<U>& other) const
@@ -219,7 +269,7 @@ public:
         const u64 common_size = this->get_columns();
 
         Matrix<product_t> output;
-        output.set_sizes(out_cols, out_rows);
+        output.init_sizes(out_cols, out_rows);
 
         // #pragma omp simd
         for (u64 y = 0; y < out_rows; ++y)
@@ -238,7 +288,94 @@ public:
         return true;
     }
 
+    void softmax_in_column()
+    {
+        // row //
+        for (const u64 x = 0; x < WIDTH; ++x)
+        {
+            // operate on it //
 
+            // get MAX value //
+            T max = *this->get(x, 0);
+            for (const u64 y = 1; y < HEIGHT; ++y)
+            {
+                auto& current = *this->get(x, y);
+
+                if(current > max)
+                    max = current;
+            }
+
+            // subtract MAX from every value //
+            T exp_sum = T{};
+            for (const u64 y = 0; y < HEIGHT; ++y)
+            {
+                auto& current = *this->get(x, y);
+
+                current -= max;
+                current = std::exp(current);
+                exp_sum += current;
+            }
+
+            if(exp_sum == 0)
+                FATAL_ERROR("e");
+
+            for (const u64 y = 0; y < HEIGHT; ++y)
+            {
+                auto& current = *this->get(x, y);
+
+                current /= exp_sum;
+            }
+        }
+    }
+
+    void softmax_in_row()
+    {
+        // column //
+        for (const u64 y = 0; y < HEIGHT; ++y)
+        {
+            // operate on it //
+
+            // get MAX value //
+            T max = *this->get(0, y);
+            for (const u64 x = 1; x < WIDTH; ++x)
+            {
+                auto& current = *this->get(x, y);
+
+                if(current > max)
+                    max = current;
+            }
+
+            // subtract MAX from every value //
+            T exp_sum = T{};
+            for (const u64 x = 0; x < WIDTH; ++x)
+            {
+                auto& current = *this->get(x, y);
+
+                current -= max;
+                current = std::exp(current);
+                exp_sum += current;
+            }
+
+            if(exp_sum == 0)
+                FATAL_ERROR("e");
+
+            for (const u64 x = 0; x < WIDTH; ++x)
+            {
+                auto& current = *this->get(x, y);
+
+                current /= exp_sum;
+            }
+        }
+    }
+
+    void apply_to_all(lambda)
+    {
+        for (u64 y = 0; y < HEIGHT; ++y)
+        for (u64 x = 0; x < WIDTH; ++x)
+        {
+            *(this->get(x, y)) = lambda(*(this->get(x, y))) outputs modified value
+        }
+    }
 
     // template <typename U>
     // bool multiply_element_vise(const Matrix<U>& other)
@@ -250,21 +387,34 @@ public:
 };
 
 
-
-class Token_in_KVCache
+template<typename T>
+struct KVCache
 {
-    vector<int> K; // dim_size
-    vector<int> V; // dim_size
+    Matrix<T> K; // numPastToken x dim_size
+    Matrix<T> V; // numPastToken x dim_size
 };
 
-
-vector<Token_in_KVCache> KV_cache;
 
 // void get_QKV_projections(vector<int> X_input, Matrix Wq, Matrix Wk, Matrix Wv)
 // returns Q, K, V   vectors
 
-void attention(const vector<Token_in_KVCache>& KV_cache, vector<int> Q)
+void attention(const KVCache<int>& kv_cache, Matrix<int>& Q)
 {
+    attention_matrix.init_size(Q.get_width());
+    Q.transpose();
+
+    // KVCache already has values from CURRENT TOKEN //
+    auto attention_vector = kv_cache.K.multiply_row_by_column(Q);
+    //        n x 1                n x d                    d x 1
+
+    // divide by sqrt(dim_size) //
+
+
+
+    // softmax on the attention_vector //
+
+
+    // multiply whole V of PastToken by scaling factor //
 
 }
 
