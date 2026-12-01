@@ -300,13 +300,13 @@ public:
     void softmax_in_column()
     {
         // row //
-        for (const u64 x = 0; x < WIDTH; ++x)
+        for (u64 x = 0; x < WIDTH; ++x)
         {
             // operate on it //
 
             // get MAX value //
             T max = *this->get(x, 0);
-            for (const u64 y = 1; y < HEIGHT; ++y)
+            for (u64 y = 1; y < HEIGHT; ++y)
             {
                 auto& current = *this->get(x, y);
 
@@ -316,7 +316,7 @@ public:
 
             // subtract MAX from every value //
             T exp_sum = T{};
-            for (const u64 y = 0; y < HEIGHT; ++y)
+            for (u64 y = 0; y < HEIGHT; ++y)
             {
                 auto& current = *this->get(x, y);
 
@@ -328,7 +328,7 @@ public:
             if(exp_sum == 0)
                 FATAL_ERROR("e");
 
-            for (const u64 y = 0; y < HEIGHT; ++y)
+            for (u64 y = 0; y < HEIGHT; ++y)
             {
                 auto& current = *this->get(x, y);
 
@@ -340,13 +340,13 @@ public:
     void softmax_in_row()
     {
         // column //
-        for (const u64 y = 0; y < HEIGHT; ++y)
+        for (u64 y = 0; y < HEIGHT; ++y)
         {
             // operate on it //
 
             // get MAX value //
             T max = *this->get(0, y);
-            for (const u64 x = 1; x < WIDTH; ++x)
+            for (u64 x = 1; x < WIDTH; ++x)
             {
                 auto& current = *this->get(x, y);
 
@@ -356,7 +356,7 @@ public:
 
             // subtract MAX from every value //
             T exp_sum = T{};
-            for (const u64 x = 0; x < WIDTH; ++x)
+            for (u64 x = 0; x < WIDTH; ++x)
             {
                 auto& current = *this->get(x, y);
 
@@ -368,7 +368,7 @@ public:
             if(exp_sum == 0)
                 FATAL_ERROR("e");
 
-            for (const u64 x = 0; x < WIDTH; ++x)
+            for (u64 x = 0; x < WIDTH; ++x)
             {
                 auto& current = *this->get(x, y);
 
@@ -406,18 +406,18 @@ struct KVCache
 // void get_QKV_projections(vector<int> X_input, Matrix Wq, Matrix Wk, Matrix Wv)
 // returns Q, K, V   vectors
 
-void attention(const KVCache<int>& kv_cache, Matrix<int>& Q)
+template<typename T>
+void attention(const KVCache<T>& kv_cache, Matrix<T>& Q)
 {
     const auto dim_size = Q.get_width();
-    attention_matrix.init_size(kv_cache.K.get_height());
     Q.transpose();
 
     // KVCache already has values from CURRENT TOKEN //
-    auto attention_vector = kv_cache.K.multiply_row_by_column(Q);
+    auto attention_vector = *( kv_cache.K.multiply_row_by_column(Q) );
     //        T x 1                T x d                    d x 1
 
     // divide by sqrt(dim_size) //
-    attention_vector->apply_to_all([dim_size](int v){ return v / std::sqrt(dim_size); });
+    attention_vector.apply_to_all([dim_size](T v){ return v / std::sqrt(dim_size); });
 
     // softmax on the attention_vector //
     attention_vector.softmax_in_column();
@@ -426,7 +426,7 @@ void attention(const KVCache<int>& kv_cache, Matrix<int>& Q)
     attention_vector.transpose();
     // T x 1   ->   1 x T
 
-    auto weighted_sum_vector = attention_vector.multiply_row_by_column(kv_cache.V);
+    auto weighted_sum_vector = *( attention_vector.multiply_row_by_column(kv_cache.V) );
     //         1 x d                 1 x T                                    T x d
 }
 
