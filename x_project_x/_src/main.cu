@@ -22,7 +22,7 @@ int main(int argc, char* argv[])
     // test_omp();
 
     Matrix<float> arr;
-    arr.set_dimensions(2, 3, 4);
+    arr.set_sizes(2, 3, 4);
 
     for (int i = 0; i < arr.get_width(); i++)
     {
@@ -30,7 +30,7 @@ int main(int argc, char* argv[])
         {
             for (int k = 0; k < arr.get_depth(); k++)
             {
-                arr.get(i, j, k) = float(i + j + k);
+                *arr.get(i, j, k) = float(i + j + k);
             }
         }
     }

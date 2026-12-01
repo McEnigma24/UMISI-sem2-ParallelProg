@@ -3,11 +3,12 @@
 #include "__preprocessor__.h"
 #include <span>
 #include <optional>
+#include <type_traits>
 
-// #define BOUND_CHECKS_Multi_Dimension_View_Array(...) __VA_ARGS__
-#define BOUND_CHECKS_Multi_Dimension_View_Array(...)
+// #define BOUND_CHECKS_MATRIX(...) __VA_ARGS__
+#define BOUND_CHECKS_MATRIX(...)
 
-template <typename T_ours, typename T_others>
+template <typename T_ours>
 class Matrix
 {
     u64 WIDTH;
@@ -50,46 +51,72 @@ public:
 
         T_ours* get(u64 x, u64 y, u64 z)
         {
-            BOUND_CHECKS_Multi_Dimension_View_Array(if (!bound_check(x, y, z)) FATAL_ERROR("accesing beyond vector bounds");)
+            BOUND_CHECKS_MATRIX(if (!bound_check(x, y, z)) FATAL_ERROR("accesing beyond vector bounds");)
             return &buffer[to_d1(x, y, z)];
         }
 
         T_ours* get(u64 x, u64 y)
         {
-            BOUND_CHECKS_Multi_Dimension_View_Array(if (!bound_check(x, y)) FATAL_ERROR("accesing beyond vector bounds");)
+            BOUND_CHECKS_MATRIX(if (!bound_check(x, y)) FATAL_ERROR("accesing beyond vector bounds");)
             return &buffer[to_d1(x, y)];
         }
 
         T_ours* get(u64 x)
         {
-            BOUND_CHECKS_Multi_Dimension_View_Array(if (!(x < buffer.size())) FATAL_ERROR("accesing beyond vector bounds");)
+            BOUND_CHECKS_MATRIX(if (!(x < buffer.size())) FATAL_ERROR("accesing beyond vector bounds");)
             return &buffer[x];
         }
 
         std::span<const T_ours> get_span() { return std::span<const T_ours>(buffer); }
 
-        bool can_multiply_row_by_column(const Matrix<T_others>& other)
+        template <typename U>
+        bool can_multiply_row_by_column(const Matrix<U>& other) const
         {
             return this->get_columns() == other.get_rows();
         }
 
-        bool can_multiply_element_vise(const Matrix<T_others>& other)
+        template <typename U>
+        bool can_multiply_element_vise(const Matrix<U>& other) const
         {
             return (this->get_columns() == other.get_columns()) && (this->get_rows() == other.get_rows());
         }
     #endif
 
 public:
+        #define product_t = std::common_type_t<T_ours, U>;
 
-        std::optional<Matrix<T_others>> multiply_row_by_column(const Matrix<T_others>& other)
+        template <typename U>
+        std::optional<Matrix<product_t>> multiply_row_by_column(const Matrix<U>& other) const
         {
-            if(not can_multiply_row_by_column) return std::nullopt_t;
+            if (!can_multiply_row_by_column(other)) return std::nullopt;
 
+            int output_height = other.get_columns();
+            int output_width = this->get_rows();
+            int common_size = this->get_columns();
+
+
+
+            // iterating over output matrix //
+            for(int y=0; y < output_height; y++)
+                for(int x=0; x < output_width; x++)
+            {
+                // float
+                product_t sum = 0.0f;
+                for(int i=0; i<common_size; i++)
+                {
+                    this->get()
+
+
+
+                }
+            }
 
         }
 
-        void multiply_element_vise()
+        template <typename U>
+        bool multiply_element_vise(const Matrix<U>& other)
         {
+            if (!can_multiply_element_vise(other)) return false;
 
         }
 };

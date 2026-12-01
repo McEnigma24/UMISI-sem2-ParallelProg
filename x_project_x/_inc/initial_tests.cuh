@@ -68,6 +68,8 @@ void test_omp()
 
 void test_gpu()
 {
+    int device_count = 0;
+    CUDA_CHECK(cudaGetDeviceCount(&device_count));
     if (device_count > 0)
     {
         constexpr int n = 8;
