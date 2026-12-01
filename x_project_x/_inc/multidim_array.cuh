@@ -25,28 +25,10 @@ class Matrix
     u64 to_d1(u64 x, u64 y, u64 z) const { return x + y * (WIDTH) + z * (WIDTH * HEIGHT); }
     u64 to_d1(u64 x, u64 y) const { return x + y * (WIDTH); }
 
-    static int string_width(const T_ours& value)
-    {
-        std::ostringstream oss;
-        oss << value;
-        return static_cast<int>(oss.str().size());
-    }
-
-    int display_field_width() const
-    {
-        int field_w = 1;
-        for (u64 y = 0; y < HEIGHT; ++y)
-            for (u64 x = 0; x < WIDTH; ++x)
-                field_w = std::max(field_w, string_width(*get(x, y)));
-
-        const u64 max_axis = std::max(WIDTH, HEIGHT);
-        const u64 last_index = max_axis > 0 ? max_axis - 1 : 0;
-        field_w = std::max(field_w, static_cast<int>(std::to_string(last_index).size()));
-        return field_w;
-    }
-
 public:
+
     #if 1
+
         Matrix() : WIDTH(0), HEIGHT(0), DEPTH(0) {}
 
         void fill(T_ours value = T_ours{})
@@ -54,7 +36,7 @@ public:
             std::fill(buffer.begin(), buffer.end(), value);
         }
 
-        void set_sizes(i64 width, i64 height = 1, i64 depth = 1)
+        void init_sizes(i64 width, i64 height = 1, i64 depth = 1)
         {
             if (width <= 0) FATAL_ERROR("WIDTH set with incorrect value");
             if (height <= 0) FATAL_ERROR("HEIGHT set with incorrect value");
@@ -124,6 +106,26 @@ public:
             return (this->get_columns() == other.get_columns()) && (this->get_rows() == other.get_rows());
         }
 
+        static int string_width(const T_ours& value)
+        {
+            std::ostringstream oss;
+            oss << value;
+            return static_cast<int>(oss.str().size());
+        }
+
+        int display_field_width() const
+        {
+            int field_w = 1;
+            for (u64 y = 0; y < HEIGHT; ++y)
+                for (u64 x = 0; x < WIDTH; ++x)
+                    field_w = std::max(field_w, string_width(*get(x, y)));
+
+            const u64 max_axis = std::max(WIDTH, HEIGHT);
+            const u64 last_index = max_axis > 0 ? max_axis - 1 : 0;
+            field_w = std::max(field_w, static_cast<int>(std::to_string(last_index).size()));
+            return field_w;
+        }
+
         void show() const
         {
             nline;
@@ -163,6 +165,44 @@ public:
 
             print_horizontal_rule();
         }
+
+    #endif
+
+    #if 1
+
+        void reasign_dimentions(i64 width, i64 height = 1, i64 depth = 1)
+        {
+            WIDTH = width;
+            HEIGHT = height;
+        }
+
+        void swap(u64 x1, u64 y1, u64 x2, u64 y2)
+        {
+            auto tmp = *(this->get(x1, y1));
+            *(this->get(x1, y1)) = *(this->get(x2, y2));
+            *(this->get(x2, y2)) = tmp;
+        }
+
+        void transpose()
+        {
+            // change values
+            for (u64 y = 0; y < HEIGHT; ++y)
+            {
+                for (u64 x = y+1; x < WIDTH; ++x)
+                {
+                    // swap()
+
+                    varr(x);
+                    varr(y);
+                    linee("   ")
+                }
+                nline;
+            }
+
+
+            reasign_dimentions(HEIGHT, WIDTH); // change dimentions
+        }
+
     #endif
 
 public:
@@ -207,9 +247,6 @@ public:
 
     //     return true;
     // }
-
-
-#undef product_t
 };
 
 
@@ -226,9 +263,9 @@ vector<Token_in_KVCache> KV_cache;
 // void get_QKV_projections(vector<int> X_input, Matrix Wq, Matrix Wk, Matrix Wv)
 // returns Q, K, V   vectors
 
-void attention(vector<Token_in_KVCache>& KV_cache, vector<int> Q)
+void attention(const vector<Token_in_KVCache>& KV_cache, vector<int> Q)
 {
-    
+
 }
 
 

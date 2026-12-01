@@ -12,7 +12,7 @@ int main(int argc, char* argv[])
 
 
     Matrix<int> arr1;
-    arr1.set_sizes(2, 2);
+    arr1.init_sizes(2, 2);
 
     *(arr1.get(0, 0)) = 1;     *(arr1.get(1, 0)) = 0;
     *(arr1.get(0, 1)) = 0;     *(arr1.get(1, 1)) = 1;
@@ -20,7 +20,7 @@ int main(int argc, char* argv[])
 
 
     Matrix<int> arr2;
-    arr2.set_sizes(2, 2);
+    arr2.init_sizes(2, 2);
 
     *(arr2.get(0, 0)) = 1;     *(arr2.get(1, 0)) = 2;
     *(arr2.get(0, 1)) = 3;     *(arr2.get(1, 1)) = 4;
@@ -38,7 +38,7 @@ int main(int argc, char* argv[])
 
 
 
-
+    arr1.transpose();
 
 
 
@@ -50,7 +50,7 @@ int main(int argc, char* argv[])
     // -> Q
     // -> V
 
-    
+
 
 
     return 0;
