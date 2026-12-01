@@ -1,8 +1,10 @@
 #pragma once
 
 #include "__preprocessor__.h"
+#include <algorithm>
 #include <span>
 #include <optional>
+#include <sstream>
 #include <type_traits>
 
 // #define BOUND_CHECKS_MATRIX(...) __VA_ARGS__
@@ -23,9 +25,34 @@ class Matrix
     u64 to_d1(u64 x, u64 y, u64 z) const { return x + y * (WIDTH) + z * (WIDTH * HEIGHT); }
     u64 to_d1(u64 x, u64 y) const { return x + y * (WIDTH); }
 
+    static int string_width(const T_ours& value)
+    {
+        std::ostringstream oss;
+        oss << value;
+        return static_cast<int>(oss.str().size());
+    }
+
+    int display_field_width() const
+    {
+        int field_w = 1;
+        for (u64 y = 0; y < HEIGHT; ++y)
+            for (u64 x = 0; x < WIDTH; ++x)
+                field_w = std::max(field_w, string_width(*get(x, y)));
+
+        const u64 max_axis = std::max(WIDTH, HEIGHT);
+        const u64 last_index = max_axis > 0 ? max_axis - 1 : 0;
+        field_w = std::max(field_w, static_cast<int>(std::to_string(last_index).size()));
+        return field_w;
+    }
+
 public:
     #if 1
         Matrix() : WIDTH(0), HEIGHT(0), DEPTH(0) {}
+
+        void fill(T_ours value = T_ours{})
+        {
+            std::fill(buffer.begin(), buffer.end(), value);
+        }
 
         void set_sizes(i64 width, i64 height = 1, i64 depth = 1)
         {
@@ -38,6 +65,7 @@ public:
             DEPTH = depth;
 
             buffer.resize(WIDTH * HEIGHT * DEPTH);
+            fill();
         }
 
         u64 get_width() const { return WIDTH; }
@@ -49,22 +77,37 @@ public:
         u64 get_depth() const { return DEPTH; }
         u64 get_total_number() const { return buffer.size(); }
 
-        T_ours* get(u64 x, u64 y, u64 z)
+        const T_ours* get(u64 x, u64 y, u64 z) const
         {
             BOUND_CHECKS_MATRIX(if (!bound_check(x, y, z)) FATAL_ERROR("accesing beyond vector bounds");)
             return &buffer[to_d1(x, y, z)];
         }
 
-        T_ours* get(u64 x, u64 y)
+        T_ours* get(u64 x, u64 y, u64 z)
+        {
+            return const_cast<T_ours*>(static_cast<const Matrix*>(this)->get(x, y, z));
+        }
+
+        const T_ours* get(u64 x, u64 y) const
         {
             BOUND_CHECKS_MATRIX(if (!bound_check(x, y)) FATAL_ERROR("accesing beyond vector bounds");)
             return &buffer[to_d1(x, y)];
         }
 
-        T_ours* get(u64 x)
+        T_ours* get(u64 x, u64 y)
+        {
+            return const_cast<T_ours*>(static_cast<const Matrix*>(this)->get(x, y));
+        }
+
+        const T_ours* get(u64 x) const
         {
             BOUND_CHECKS_MATRIX(if (!(x < buffer.size())) FATAL_ERROR("accesing beyond vector bounds");)
             return &buffer[x];
+        }
+
+        T_ours* get(u64 x)
+        {
+            return const_cast<T_ours*>(static_cast<const Matrix*>(this)->get(x));
         }
 
         std::span<const T_ours> get_span() { return std::span<const T_ours>(buffer); }
@@ -80,43 +123,112 @@ public:
         {
             return (this->get_columns() == other.get_columns()) && (this->get_rows() == other.get_rows());
         }
+
+        void show() const
+        {
+            nline;
+            const int fw = display_field_width();
+
+            auto print_horizontal_rule = [&]()
+            {
+                cout << string(fw, '-') << "-+-";
+                for (u64 x = 0; x < WIDTH; ++x)
+                {
+                    cout << string(fw, '-');
+                    if (x + 1 < WIDTH) cout << "-+-";
+                }
+                nline;
+            };
+
+            cout << setw(fw) << ' ' << " |";
+            for (u64 x = 0; x < WIDTH; ++x)
+            {
+                cout << setw(fw) << right << x;
+                if (x + 1 < WIDTH) cout << " |";
+            }
+            nline;
+
+            print_horizontal_rule();
+
+            for (u64 y = 0; y < HEIGHT; ++y)
+            {
+                cout << setw(fw) << right << y << " |";
+                for (u64 x = 0; x < WIDTH; ++x)
+                {
+                    cout << setw(fw) << right << *get(x, y);
+                    if (x + 1 < WIDTH) cout << " |";
+                }
+                nline;
+            }
+
+            print_horizontal_rule();
+        }
     #endif
 
 public:
-        #define product_t = std::common_type_t<T_ours, U>;
 
-        template <typename U>
-        std::optional<Matrix<product_t>> multiply_row_by_column(const Matrix<U>& other) const
-        {
-            if (!can_multiply_row_by_column(other)) return std::nullopt;
+    #define product_t std::common_type_t<T_ours, U>
 
-            int output_height = other.get_columns();
-            int output_width = this->get_rows();
-            int common_size = this->get_columns();
+    template <typename U>
+    std::optional<Matrix<product_t>> multiply_row_by_column(const Matrix<U>& other) const
+    {
+        if (!can_multiply_row_by_column(other)) return std::nullopt;
+
+        const u64 out_cols = other.get_columns();
+        const u64 out_rows = this->get_rows();
+        const u64 common_size = this->get_columns();
+
+        Matrix<product_t> output;
+        output.set_sizes(out_cols, out_rows);
+
+        // #pragma omp simd
+        for (u64 y = 0; y < out_rows; ++y)
+            for (u64 x = 0; x < out_cols; ++x)
+                for (u64 i = 0; i < common_size; ++i)
+                    *output.get(x, y) += static_cast<product_t>(*this->get(i, y) * *other.get(x, i));
+
+        return output;
+    }
+
+    template <typename U>
+    bool multiply_element_vise(const Matrix<U>& other)
+    {
+        if (!can_multiply_element_vise(other)) return false;
+
+        return true;
+    }
 
 
 
-            // iterating over output matrix //
-            for(int y=0; y < output_height; y++)
-                for(int x=0; x < output_width; x++)
-            {
-                // float
-                product_t sum = 0.0f;
-                for(int i=0; i<common_size; i++)
-                {
-                    this->get()
+    // template <typename U>
+    // bool multiply_element_vise(const Matrix<U>& other)
+    // {
+    //     if (!can_multiply_element_vise(other)) return false;
+
+    //     return true;
+    // }
 
 
-
-                }
-            }
-
-        }
-
-        template <typename U>
-        bool multiply_element_vise(const Matrix<U>& other)
-        {
-            if (!can_multiply_element_vise(other)) return false;
-
-        }
+#undef product_t
 };
+
+
+
+class Token_in_KVCache
+{
+    vector<int> K; // dim_size
+    vector<int> V; // dim_size
+};
+
+
+vector<Token_in_KVCache> KV_cache;
+
+// void get_QKV_projections(vector<int> X_input, Matrix Wq, Matrix Wk, Matrix Wv)
+// returns Q, K, V   vectors
+
+void attention(vector<Token_in_KVCache>& KV_cache, vector<int> Q)
+{
+    
+}
+
+
