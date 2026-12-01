@@ -108,9 +108,3 @@ TEST(CudaTest, VectorAdd)
 
     for (size_t i = 0; i < a.size(); ++i) { EXPECT_FLOAT_EQ(c[i], a[i] + b[i]); }
 }
-
-int main(int argc, char** argv)
-{
-    ::testing::InitGoogleTest(&argc, argv);
-    return RUN_ALL_TESTS();
-}

@@ -5,7 +5,6 @@
 #include <fstream>
 #include <cmath>
 #include <span>
-#include <optional>
 #include <sstream>
 #include <type_traits>
 
@@ -34,10 +33,10 @@ public:
     Matrix(const Matrix& other)
     {
         if(
-            this->WIDTH == 0 ||
-            this->HEIGHT == 0 ||
-            this->DEPTH == 0
-        ) FATAL_ERROR("error");
+            other.WIDTH == 0 ||
+            other.HEIGHT == 0 ||
+            other.DEPTH == 0
+        ) FATAL_ERROR("copying uninitialized Matrix");
 
         this->WIDTH = other.WIDTH;
         this->HEIGHT = other.HEIGHT;
@@ -269,9 +268,9 @@ public:
     #define product_t std::common_type_t<T, U>
 
     template <typename U>
-    std::optional<Matrix<product_t>> multiply_row_by_column(const Matrix<U>& other) const
+    Matrix<product_t> multiply_row_by_column(const Matrix<U>& other) const
     {
-        if (!can_multiply_row_by_column(other)) return std::nullopt;
+        if (!can_multiply_row_by_column(other)) FATAL_ERROR("multiply_row_by_column: this.columns != other.rows");
 
         const u64 out_cols = other.get_columns();
         const u64 out_rows = this->get_rows();
@@ -407,17 +406,21 @@ struct KVCache
 // returns Q, K, V   vectors
 
 template<typename T>
-void attention(const KVCache<T>& kv_cache, Matrix<T>& Q)
+Matrix<T> attention(const KVCache<T>& kv_cache, Matrix<T> Q)
 {
+    static_assert(std::is_floating_point_v<T>, "attention requires floating point type");
     const auto dim_size = Q.get_width();
+    const T div_by_sqrt_dim_size = T(1) / std::sqrt(static_cast<T>(dim_size));
+
     Q.transpose();
+    // 1 x d   ->   d x 1
 
     // KVCache already has values from CURRENT TOKEN //
-    auto attention_vector = *( kv_cache.K.multiply_row_by_column(Q) );
+    auto attention_vector = kv_cache.K.multiply_row_by_column(Q);
     //        T x 1                T x d                    d x 1
 
     // divide by sqrt(dim_size) //
-    attention_vector.apply_to_all([dim_size](T v){ return v / std::sqrt(dim_size); });
+    attention_vector.apply_to_all([div_by_sqrt_dim_size](T v){ return v * div_by_sqrt_dim_size; });
 
     // softmax on the attention_vector //
     attention_vector.softmax_in_column();
@@ -426,8 +429,10 @@ void attention(const KVCache<T>& kv_cache, Matrix<T>& Q)
     attention_vector.transpose();
     // T x 1   ->   1 x T
 
-    auto weighted_sum_vector = *( attention_vector.multiply_row_by_column(kv_cache.V) );
+    auto weighted_sum_vector = attention_vector.multiply_row_by_column(kv_cache.V);
     //         1 x d                 1 x T                                    T x d
+
+    return weighted_sum_vector;
 }
 
 
