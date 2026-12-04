@@ -1,44 +1,78 @@
 #!/usr/bin/env python3
-"""Rysuje wykresy z JSON-a Google Benchmark - czas operacji w funkcji rozmiaru tablicy.
+"""Wykres latency + throughput (GFLOP/s) z JSON-a Google Benchmark.
 
-Wolane automatycznie z production.sh po ./bench.bexe, ale dziala tez samodzielnie:
     python3 scripts/bench_plot.py _bench/results/bench.json _bench/results/bench.png
 
-Bierze tylko agregaty (mean/median/stddev/cv), wiec benchmark musi byc zarejestrowany
-z ->Repetitions(N) i z argumentem rozmiaru (->Range() / ->DenseRange()).
+Generuje:
+  - jeden wspólny wykres (<wykres.png>) — wszystkie operacje i wersje;
+  - osobny wykres per operacja (<stem>_<operacja>.png), np. bench_attention.png.
+
+Wersje tej samej operacji: BM_<operacja>__<wersja> (np. BM_attention__cuda_tiled).
+Brak ``__`` oznacza wersję domyślną.
+
+Wymaga ->Repetitions(), ->Range(N) oraz SetItemsProcessed(flops) w benchmarkach.
 """
 
 import json
 import sys
 from collections import OrderedDict
+from pathlib import Path
 
 import matplotlib
 
-matplotlib.use("Agg")  # w kontenerze nie ma X11 - renderujemy wprost do pliku
+matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 
 WANTED_AGGREGATES = ("mean", "median", "stddev", "cv")
 
-MATRIX_BENCH_FAMILIES = frozenset(
-    {
-        "BM_matrix_square_multiply",
-        "BM_matrix_multiply_row_by_column",
-        "BM_attention",
-    }
-)
-
-FAMILY_LABELS = {
+OPERATION_LABELS = {
     "BM_matrix_square_multiply": "mnożenie (N×N)·(N×N)",
     "BM_matrix_multiply_row_by_column": "K(N×N)·Q(N×1)",
     "BM_attention": "attention",
 }
 
-BYTES_PER_FLOAT = 4
+VARIANT_MARKERS = ("o", "s", "^", "D", "v", "P", "*", "X")
+VARIANT_LINESTYLES = ("-", "--", "-.", ":")
+
+GFLOPS_SCALE = 1e9
+
+
+def split_family(family):
+    if "__" in family:
+        operation, variant = family.split("__", 1)
+        return operation, variant
+    return family, ""
+
+
+def operation_slug(operation):
+    if operation.startswith("BM_"):
+        return operation[3:]
+    return operation
+
+
+def series_key(operation, variant):
+    return (operation, variant)
+
+
+def short_name(operation):
+    if operation in OPERATION_LABELS:
+        return OPERATION_LABELS[operation]
+    return operation_slug(operation)
+
+
+def series_label(operation, variant):
+    base = short_name(operation)
+    if variant:
+        return f"{base} [{variant}]"
+    return base
+
+
+def variant_display_name(variant):
+    return variant if variant else "domyślna"
 
 
 def size_from_run_name(run_name):
-    """Z 'BM_x/72/...' albo 'BM_x/N:1024/...' wyciaga rozmiar N na osi X."""
     for part in run_name.split("/")[1:]:
         if part.isdigit():
             return int(part)
@@ -49,90 +83,39 @@ def size_from_run_name(run_name):
     return None
 
 
-def peak_buffer_bytes(family, n):
-    """Szacunek buforów float utrzymywanych w pętli (bez narzutu std::vector)."""
-    nf = n * n
-    if family == "BM_matrix_square_multiply":
-        return 3 * nf * BYTES_PER_FLOAT
-    if family == "BM_matrix_multiply_row_by_column":
-        return (2 * nf + 2 * n) * BYTES_PER_FLOAT
-    if family == "BM_attention":
-        return (2 * nf + 4 * n) * BYTES_PER_FLOAT
-    return 0
-
-
-def counter_value_to_bytes(entry, key):
-    """Odczyt licznika z wiersza JSON (B lub KiB w nazwie pola)."""
-    if key not in entry:
-        return None
-    value = float(entry[key])
-    unit_key = f"{key}_unit"
-    unit = entry.get(unit_key, "")
-    if unit == "KiB":
-        return value * 1024.0
-    if unit == "MiB":
-        return value * 1024.0 * 1024.0
-    if unit == "kB":
-        return value * 1000.0
-    return value
-
-
 def load_measurements(json_path):
     with open(json_path, encoding="utf-8") as handle:
         raw = json.load(handle)
 
-    families = OrderedDict()
-    memory_mib = OrderedDict()
+    latency = OrderedDict()
+    throughput_gflops = OrderedDict()
     unit = "ns"
 
     for entry in raw.get("benchmarks", []):
         aggregate = entry.get("aggregate_name")
+        if aggregate not in WANTED_AGGREGATES:
+            continue
+
         family = entry["run_name"].split("/")[0]
-        if family not in MATRIX_BENCH_FAMILIES:
+        if not family.startswith("BM_"):
             continue
 
         size = size_from_run_name(entry["run_name"])
         if size is None:
             continue
 
-        if entry.get("run_type") != "iteration" or entry.get("aggregate_name"):
-            pass
-        else:
-            rss = counter_value_to_bytes(entry, "rss_B") or counter_value_to_bytes(entry, "rss")
-            peak_buf = counter_value_to_bytes(entry, "peak_buf_B") or counter_value_to_bytes(entry, "peak_buf")
-            slot = memory_mib.setdefault(family, {}).setdefault(size, {"rss": [], "peak_buf": []})
-            if rss is not None and rss > 0:
-                slot["rss"].append(rss)
-            if peak_buf is not None and 0 < peak_buf < 16 * 1024 * 1024 * 1024:
-                slot["peak_buf"].append(peak_buf)
-
-        if aggregate not in WANTED_AGGREGATES:
-            continue
+        operation, variant = split_family(family)
+        key = series_key(operation, variant)
 
         unit = entry.get("time_unit", unit)
-        families.setdefault(family, {}).setdefault(size, {})[aggregate] = entry["real_time"]
+        latency.setdefault(key, {}).setdefault(size, {})[aggregate] = entry["real_time"]
 
-    memory_mib_flat = OrderedDict()
-    for family in families:
-        memory_mib_flat[family] = {}
-        raw_slots = memory_mib.get(family, {})
-        for size in families[family]:
-            slot = raw_slots.get(size, {})
-            rss_list = slot.get("rss", [])
-            peak_list = slot.get("peak_buf", [])
-            model_mib = peak_buffer_bytes(family, size) / (1024.0 * 1024.0)
-            if rss_list:
-                memory_mib_flat[family][size] = max(rss_list) / (1024.0 * 1024.0)
-            elif peak_list:
-                peak_b = max(peak_list)
-                ratio = peak_b / max(model_mib * 1024 * 1024, 1)
-                memory_mib_flat[family][size] = (
-                    model_mib if ratio > 4 or ratio < 0.25 else peak_b / (1024.0 * 1024.0)
-                )
-            else:
-                memory_mib_flat[family][size] = model_mib
+        if "items_per_second" in entry:
+            throughput_gflops.setdefault(key, {}).setdefault(size, {})[aggregate] = (
+                float(entry["items_per_second"]) / GFLOPS_SCALE
+            )
 
-    return families, memory_mib_flat, unit, raw.get("context", {})
+    return latency, throughput_gflops, unit, raw.get("context", {})
 
 
 def human_bytes(value):
@@ -171,14 +154,8 @@ def context_caption(context):
     return "Google Benchmark  ·  " + "  ·  ".join(bits)
 
 
-def short_name(family):
-    if family in FAMILY_LABELS:
-        return FAMILY_LABELS[family]
-    return family[3:] if family.startswith("BM_") else family
-
-
-def configure_matrix_xticks(axes, families):
-    all_sizes = sorted({size for by_size in families.values() for size in by_size})
+def configure_matrix_xticks(axes, series_dict):
+    all_sizes = sorted({size for by_size in series_dict.values() for size in by_size})
     if not all_sizes:
         return
     for axis in axes:
@@ -188,7 +165,6 @@ def configure_matrix_xticks(axes, families):
 
 
 def symmetric_stddev_bars(means, stddevs):
-    """Wąsy góra/dół = ±stddev (dół obcięty, żeby na log nie zejść <= 0)."""
     lower = []
     upper = []
     for mean, std in zip(means, stddevs):
@@ -198,84 +174,221 @@ def symmetric_stddev_bars(means, stddevs):
     return lower, upper
 
 
-def print_table(families, memory_mib, unit):
-    names = list(families)
-    sizes = sorted({size for by_size in families.values() for size in by_size})
-    column = 26
+def plot_errorbar_series(axis, sizes, by_size, label, *, color=None, marker="o", linestyle="-"):
+    means = [by_size[size].get("mean", 0.0) for size in sizes]
+    stddevs = [by_size[size].get("stddev", 0.0) for size in sizes]
+    err_lo, err_hi = symmetric_stddev_bars(means, stddevs)
+    axis.errorbar(
+        sizes,
+        means,
+        yerr=[err_lo, err_hi],
+        fmt=marker + linestyle,
+        color=color,
+        linewidth=1.4,
+        markersize=7,
+        capsize=5,
+        capthick=1.4,
+        elinewidth=1.4,
+        markeredgewidth=1.0,
+        label=label,
+    )
 
-    print(f"\nSredni czas jednej operacji [{unit}] - mean +/- stddev z powtorzen\n")
-    print("N".ljust(6) + "".join(short_name(name).ljust(column) for name in names))
+
+def unique_operations(latency):
+    seen = []
+    for operation, _ in latency:
+        if operation not in seen:
+            seen.append(operation)
+    return seen
+
+
+def unique_variants(latency):
+    seen = []
+    for _, variant in latency:
+        if variant not in seen:
+            seen.append(variant)
+    return seen
+
+
+def filter_series(latency, throughput_gflops, operation=None):
+    if operation is None:
+        return latency, throughput_gflops
+    lat = OrderedDict((key, val) for key, val in latency.items() if key[0] == operation)
+    thr = OrderedDict((key, val) for key, val in throughput_gflops.items() if key[0] == operation)
+    return lat, thr
+
+
+def per_operation_png_path(combined_png_path, operation):
+    path = Path(combined_png_path)
+    return str(path.with_name(f"{path.stem}_{operation_slug(operation)}{path.suffix}"))
+
+
+def print_table_latency(latency, unit):
+    keys = list(latency)
+    sizes = sorted({size for by_size in latency.values() for size in by_size})
+    column = 30
+
+    print(f"\nLatency [{unit}] — mean +/- stddev\n")
+    print("N".ljust(6) + "".join(series_label(op, var).ljust(column) for op, var in keys))
     print("(N = bok macierzy: init_sizes(N, N))\n")
 
     for size in sizes:
         row = str(size).ljust(6)
-        for name in names:
-            stats = families[name].get(size, {})
+        for key in keys:
+            stats = latency[key].get(size, {})
             cell = "-"
             if "mean" in stats:
                 cell = f"{stats['mean']:.3f} +/- {stats.get('stddev', 0.0):.3f}"
             row += cell.ljust(column)
         print(row)
 
-    print("\nSzac. pamiec [MiB] (RSS z benchmarku albo peak_buf)\n")
-    print("N".ljust(6) + "".join(short_name(name).ljust(column) for name in names))
+
+def print_table_throughput(throughput_gflops):
+    if not throughput_gflops:
+        print("\nThroughput [GFLOP/s]: brak items_per_second w JSON (zbuduj ponownie bench.bexe)\n")
+        return
+
+    keys = list(throughput_gflops)
+    sizes = sorted({size for by_size in throughput_gflops.values() for size in by_size})
+    column = 30
+
+    print("\nThroughput [GFLOP/s] — mean +/- stddev (z items_per_second)\n")
+    print("N".ljust(6) + "".join(series_label(op, var).ljust(column) for op, var in keys))
+
     for size in sizes:
         row = str(size).ljust(6)
-        for name in names:
-            mib = memory_mib.get(name, {}).get(size)
-            cell = f"{mib:.2f}" if mib is not None else "-"
+        for key in keys:
+            stats = throughput_gflops.get(key, {}).get(size, {})
+            cell = "-"
+            if "mean" in stats:
+                cell = f"{stats['mean']:.4f} +/- {stats.get('stddev', 0.0):.4f}"
             row += cell.ljust(column)
         print(row)
 
 
-def plot(families, memory_mib, unit, context, png_path):
-    figure, (axis_time, axis_mem) = plt.subplots(1, 2, figsize=(13.5, 5.2))
+def plot_figure(latency, throughput_gflops, unit, context, png_path, *, figure_title, combined_view):
+    figure, (axis_lat, axis_thr) = plt.subplots(1, 2, figsize=(13.5, 5.2))
 
-    for family, by_size in families.items():
+    operations = unique_operations(latency)
+    variants = unique_variants(latency)
+    op_colors = {op: plt.cm.tab10(i % 10) for i, op in enumerate(operations)}
+    variant_marker = {v: VARIANT_MARKERS[i % len(VARIANT_MARKERS)] for i, v in enumerate(variants)}
+    variant_linestyle = {v: VARIANT_LINESTYLES[i % len(VARIANT_LINESTYLES)] for i, v in enumerate(variants)}
+
+    for (operation, variant), by_size in latency.items():
         sizes = sorted(by_size)
-        label = short_name(family)
+        if combined_view:
+            label = series_label(operation, variant)
+            color = op_colors[operation]
+            marker = variant_marker[variant]
+            linestyle = variant_linestyle[variant]
+        else:
+            label = variant_display_name(variant)
+            color = op_colors.get(operation, plt.cm.tab10(0))
+            marker = variant_marker[variant]
+            linestyle = variant_linestyle[variant]
 
-        means = [by_size[size].get("mean", 0.0) for size in sizes]
-        stddevs = [by_size[size].get("stddev", 0.0) for size in sizes]
-        err_lo, err_hi = symmetric_stddev_bars(means, stddevs)
-
-        axis_time.errorbar(
+        plot_errorbar_series(
+            axis_lat,
             sizes,
-            means,
-            yerr=[err_lo, err_hi],
-            fmt="o-",
-            linewidth=1.4,
-            markersize=7,
-            capsize=5,
-            capthick=1.4,
-            elinewidth=1.4,
-            markeredgewidth=1.0,
-            label=label,
+            by_size,
+            label,
+            color=color,
+            marker=marker,
+            linestyle=linestyle,
         )
 
-        mem_sizes = sorted(memory_mib.get(family, {}))
-        mem_vals = [memory_mib[family][s] for s in mem_sizes]
-        axis_mem.plot(mem_sizes, mem_vals, marker="s", linewidth=1.4, markersize=6, label=label)
+    has_throughput = bool(throughput_gflops)
+    if has_throughput:
+        for (operation, variant), by_size in throughput_gflops.items():
+            sizes = sorted(by_size)
+            if combined_view:
+                label = series_label(operation, variant)
+                color = op_colors[operation]
+                marker = variant_marker[variant]
+                linestyle = variant_linestyle[variant]
+            else:
+                label = variant_display_name(variant)
+                color = op_colors.get(operation, plt.cm.tab10(0))
+                marker = variant_marker[variant]
+                linestyle = variant_linestyle[variant]
 
-    axis_time.set_title("Matrix — czas (wąsy: ±1 stddev z powtórzeń)")
-    axis_time.set_xlabel("N — bok macierzy (WIDTH × HEIGHT = N × N)")
-    axis_time.set_ylabel(f"Czas — środek wąsa = mean [{unit}]")
-    axis_time.set_yscale("log")
+            plot_errorbar_series(
+                axis_thr,
+                sizes,
+                by_size,
+                label,
+                color=color,
+                marker=marker,
+                linestyle=linestyle,
+            )
+    else:
+        axis_thr.text(
+            0.5,
+            0.5,
+            "Brak items_per_second w JSON.\nUruchom: ./docker/run.sh -b",
+            ha="center",
+            va="center",
+            transform=axis_thr.transAxes,
+            fontsize=11,
+        )
+        axis_thr.set_xticks([])
+        axis_thr.set_yticks([])
 
-    axis_mem.set_title("Pamięć — max RSS procesu (albo szac. buforów float)")
-    axis_mem.set_xlabel("N — bok macierzy (WIDTH × HEIGHT = N × N)")
-    axis_mem.set_ylabel("Pamiec [MiB]")
-    axis_mem.set_yscale("log")
+    axis_lat.set_title("Latency (wąsy: ±1 stddev z powtórzeń)")
+    axis_lat.set_xlabel("N — bok macierzy (WIDTH × HEIGHT = N × N)")
+    axis_lat.set_ylabel(f"Czas — mean [{unit}]")
+    axis_lat.set_yscale("log")
 
-    configure_matrix_xticks((axis_time, axis_mem), families)
+    axis_thr.set_title("Throughput (wąsy: ±1 stddev z powtórzeń)")
+    axis_thr.set_xlabel("N — bok macierzy (WIDTH × HEIGHT = N × N)")
+    if has_throughput:
+        axis_thr.set_ylabel("GFLOP/s — mean (items_per_second / 1e9)")
+        axis_thr.set_yscale("log")
 
-    for axis in (axis_time, axis_mem):
+    configure_matrix_xticks((axis_lat, axis_thr), latency)
+
+    for axis in (axis_lat, axis_thr):
         axis.grid(True, which="both", linewidth=0.3, alpha=0.5)
-        axis.legend(fontsize=8)
+        if axis.get_legend_handles_labels()[0]:
+            axis.legend(fontsize=8)
 
-    figure.suptitle(context_caption(context), fontsize=9, y=0.02)
+    title_bits = [figure_title, context_caption(context)] if figure_title else [context_caption(context)]
+    figure.suptitle("  ·  ".join(title_bits), fontsize=9, y=0.02)
     figure.tight_layout(rect=(0, 0.04, 1, 1))
     figure.savefig(png_path, dpi=140)
+    plt.close(figure)
+
+
+def generate_plots(latency, throughput_gflops, unit, context, combined_png_path):
+    written = []
+
+    plot_figure(
+        latency,
+        throughput_gflops,
+        unit,
+        context,
+        combined_png_path,
+        figure_title="Wszystkie operacje",
+        combined_view=True,
+    )
+    written.append(combined_png_path)
+
+    for operation in unique_operations(latency):
+        op_lat, op_thr = filter_series(latency, throughput_gflops, operation)
+        out_path = per_operation_png_path(combined_png_path, operation)
+        plot_figure(
+            op_lat,
+            op_thr,
+            unit,
+            context,
+            out_path,
+            figure_title=short_name(operation),
+            combined_view=False,
+        )
+        written.append(out_path)
+
+    return written
 
 
 def main(argv):
@@ -284,19 +397,24 @@ def main(argv):
         return 2
 
     json_path, png_path = argv[1], argv[2]
-    families, memory_mib, unit, context = load_measurements(json_path)
+    latency, throughput_gflops, unit, context = load_measurements(json_path)
 
-    if not families:
+    if not latency:
         print(
-            "bench_plot.py - brak agregatow macierzowych (BM_matrix_*, BM_attention) "
-            "z ->Range(N) i ->Repetitions(); zbuduj: ./docker/compile.sh -b, potem ./docker/run.sh -b",
+            "bench_plot.py - brak agregatow BM_* z ->Range(N) i ->Repetitions(); "
+            "zbuduj: ./docker/compile.sh -b, potem ./docker/run.sh -b",
             file=sys.stderr,
         )
         return 1
 
-    print_table(families, memory_mib, unit)
-    plot(families, memory_mib, unit, context, png_path)
-    print(f"\nWykres: {png_path}\n")
+    print_table_latency(latency, unit)
+    print_table_throughput(throughput_gflops)
+    paths = generate_plots(latency, throughput_gflops, unit, context, png_path)
+
+    print("\nWykresy:")
+    for path in paths:
+        print(f"  {path}")
+    print()
     return 0
 
 

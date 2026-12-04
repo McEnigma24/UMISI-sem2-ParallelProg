@@ -56,6 +56,13 @@ if [ "$run_benchmark" -eq 1 ]; then
     fi
 
     echo -e "\n✅ SUCCESS — JSON: $PATH_BENCH_JSON\n         PNG:  $PATH_BENCH_PLOT"
+    for plot_path in "$DIR_BENCH_RESULTS"/bench_*.png; do
+        [ -f "$plot_path" ] || continue
+        base="$(basename "$plot_path")"
+        [ "$base" = "bench_smoke.png" ] && continue
+        [ "$base" = "bench.png" ] && continue
+        echo "         PNG:  $DIR_ROOT/$plot_path"
+    done
     exit 0
 fi
 

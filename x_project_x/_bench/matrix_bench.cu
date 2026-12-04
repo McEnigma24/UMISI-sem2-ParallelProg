@@ -1,32 +1,23 @@
 #include <benchmark/benchmark.h>
 #include "multidim_array.cuh"
 
-#include <sys/resource.h>
-
 namespace
 {
 
-u64 rss_high_water_bytes()
+constexpr int64_t flops_square_multiply(u64 n)
 {
-    struct rusage usage {};
-    if (getrusage(RUSAGE_SELF, &usage) != 0) return 0;
-#if defined(__linux__)
-    return static_cast<u64>(usage.ru_maxrss) * 1024u;
-#else
-    return static_cast<u64>(usage.ru_maxrss);
-#endif
+    return static_cast<int64_t>(2) * static_cast<int64_t>(n) * static_cast<int64_t>(n) * static_cast<int64_t>(n);
 }
 
-void set_mem_counters(benchmark::State& state, u64 peak_buffer_bytes)
+constexpr int64_t flops_multiply_row_by_column(u64 n)
 {
-    state.counters["peak_buf_B"] = benchmark::Counter(static_cast<double>(peak_buffer_bytes), benchmark::Counter::kIsIterationInvariant);
+    return static_cast<int64_t>(2) * static_cast<int64_t>(n) * static_cast<int64_t>(n);
 }
 
-void set_rss_counter(benchmark::State& state)
+constexpr int64_t flops_attention(u64 n)
 {
-    const u64 rss = rss_high_water_bytes();
-    if (rss == 0) return;
-    state.counters["rss_B"] = benchmark::Counter(static_cast<double>(rss), benchmark::Counter::kIsIterationInvariant);
+    const int64_t ni = static_cast<int64_t>(n);
+    return 4 * ni * ni + 4 * ni;
 }
 
 void fill_matrix(Matrix<float>& m, float seed)
@@ -58,16 +49,13 @@ static void BM_matrix_square_multiply(benchmark::State& state)
     fill_matrix(A, 0.1f);
     fill_matrix(B, 0.2f);
 
-    const u64 peak_buf = sizeof(float) * (3 * n * n);
-
     for (auto _ : state)
     {
         Matrix<float> out = A.multiply_row_by_column(B);
         benchmark::DoNotOptimize(out);
     }
 
-    set_mem_counters(state, peak_buf);
-    set_rss_counter(state);
+    state.SetItemsProcessed(static_cast<int64_t>(state.iterations()) * flops_square_multiply(n));
     state.SetLabel("N x N · N x N");
 }
 
@@ -84,16 +72,13 @@ static void BM_matrix_multiply_row_by_column(benchmark::State& state)
     fill_matrix(Q, 0.5f);
     Q.transpose();
 
-    const u64 peak_buf = sizeof(float) * (2 * n * n + 2 * n);
-
     for (auto _ : state)
     {
         Matrix<float> out = K.multiply_row_by_column(Q);
         benchmark::DoNotOptimize(out);
     }
 
-    set_mem_counters(state, peak_buf);
-    set_rss_counter(state);
+    state.SetItemsProcessed(static_cast<int64_t>(state.iterations()) * flops_multiply_row_by_column(n));
     state.SetLabel("K: N x N  ·  Q: N x 1");
 }
 
@@ -109,19 +94,17 @@ static void BM_attention(benchmark::State& state)
     Q.init_sizes(n, 1);
     fill_matrix(Q, 0.5f);
 
-    const u64 peak_buf = sizeof(float) * (2 * n * n + 4 * n);
-
     for (auto _ : state)
     {
         Matrix<float> out = attention(kv, Q);
         benchmark::DoNotOptimize(out);
     }
 
-    set_mem_counters(state, peak_buf);
-    set_rss_counter(state);
+    state.SetItemsProcessed(static_cast<int64_t>(state.iterations()) * flops_attention(n));
     state.SetLabel("attention: K/V N x N, Q N x 1");
 }
 
+// Warianty tej samej operacji: BM_<operacja>__<wersja> (np. BM_attention__cuda_tiled).
 #define REGISTER_MATRIX_BENCH(fn)                                                                                                                    \
     BENCHMARK(fn)                                                                                                                                      \
         ->ArgName("N")                                                                                                                                 \
@@ -129,7 +112,8 @@ static void BM_attention(benchmark::State& state)
         ->Range(128, 1 << 10)                                                                                                                        \
         ->Repetitions(10)                                                                                                                            \
         ->DisplayAggregatesOnly(true)                                                                                                                \
-        ->MinTime(0.05)
+        ->MinTime(0.05)                                                                                                                              \
+        ->MinWarmUpTime(0.1)
 
 REGISTER_MATRIX_BENCH(BM_matrix_square_multiply);
 REGISTER_MATRIX_BENCH(BM_matrix_multiply_row_by_column);

@@ -435,7 +435,70 @@ Matrix<T> attention(const KVCache<T>& kv_cache, Matrix<T> Q)
     return weighted_sum_vector;
 }
 
+template<typename T>
+Matrix<T> flash_attention(const KVCache<T>& kv_cache, Matrix<T> Q)
+{
+    static_assert(std::is_floating_point_v<T>, "attention requires floating point type");
+    const auto dim_size = Q.get_width();
+    const T div_by_sqrt_dim_size = T(1) / std::sqrt(static_cast<T>(dim_size));
 
+    Q.transpose();
+    // 1 x d   ->   d x 1
+
+
+
+
+
+    // Q    d x 1
+    // K    T x d
+    // V    T x d
+
+
+    // chopping K, V into blocks -> std::span
+    // we devide whole T into smaller chunks
+
+
+    // zajmujemy całe GPU - tym tilem, równolegle go przetwarzamy - potem następny
+    //                                                            - czyli pętla po tilach
+
+    for()
+    {
+
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    // KVCache already has values from CURRENT TOKEN //
+    auto attention_vector = kv_cache.K.multiply_row_by_column(Q);
+    //        T x 1                T x d                    d x 1
+
+    // divide by sqrt(dim_size) //
+    attention_vector.apply_to_all([div_by_sqrt_dim_size](T v){ return v * div_by_sqrt_dim_size; });
+
+    // softmax on the attention_vector //
+    attention_vector.softmax_in_column();
+
+    // multiply whole V of PastToken by scaling factor -> vector with weighted sum of each dimention //
+    attention_vector.transpose();
+    // T x 1   ->   1 x T
+
+    auto weighted_sum_vector = attention_vector.multiply_row_by_column(kv_cache.V);
+    //         1 x d                 1 x T                                    T x d
+
+    return weighted_sum_vector;
+}
 
 
 
