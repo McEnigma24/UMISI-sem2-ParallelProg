@@ -1,0 +1,74 @@
+######## submit L=960 steps=200 P=1 ########
+21985578 L=960 steps=200 P=1
+######## submit L=960 steps=200 P=2 ########
+21985579 L=960 steps=200 P=2
+######## submit L=960 steps=200 P=4 ########
+21985580 L=960 steps=200 P=4
+######## submit L=960 steps=200 P=8 ########
+21985581 L=960 steps=200 P=8
+######## submit L=960 steps=200 P=12 ########
+21985582 L=960 steps=200 P=12
+######## submit L=960 steps=200 P=16 ########
+21985583 L=960 steps=200 P=16
+######## submit L=960 steps=200 P=24 ########
+21985584 L=960 steps=200 P=24
+######## submit L=960 steps=200 P=32 ########
+21985585 L=960 steps=200 P=32
+######## submit L=960 steps=200 P=48 ########
+21985586 L=960 steps=200 P=48
+######## submit L=3840 steps=52 P=1 ########
+21985587 L=3840 steps=52 P=1
+######## submit L=3840 steps=52 P=2 ########
+21985588 L=3840 steps=52 P=2
+######## submit L=3840 steps=52 P=4 ########
+21985589 L=3840 steps=52 P=4
+######## submit L=3840 steps=52 P=8 ########
+21985590 L=3840 steps=52 P=8
+######## submit L=3840 steps=52 P=12 ########
+21985591 L=3840 steps=52 P=12
+######## submit L=3840 steps=52 P=16 ########
+21985592 L=3840 steps=52 P=16
+######## submit L=3840 steps=52 P=24 ########
+21985593 L=3840 steps=52 P=24
+######## submit L=3840 steps=52 P=32 ########
+21985594 L=3840 steps=52 P=32
+######## submit L=3840 steps=52 P=48 ########
+21985595 L=3840 steps=52 P=48
+######## submit L=15360 steps=13 P=1 ########
+21985596 L=15360 steps=13 P=1
+######## submit L=15360 steps=13 P=2 ########
+21985597 L=15360 steps=13 P=2
+######## submit L=15360 steps=13 P=4 ########
+21985598 L=15360 steps=13 P=4
+######## submit L=15360 steps=13 P=8 ########
+21985599 L=15360 steps=13 P=8
+######## submit L=15360 steps=13 P=12 ########
+21985600 L=15360 steps=13 P=12
+######## submit L=15360 steps=13 P=16 ########
+21985601 L=15360 steps=13 P=16
+######## submit L=15360 steps=13 P=24 ########
+21985602 L=15360 steps=13 P=24
+######## submit L=15360 steps=13 P=32 ########
+21985603 L=15360 steps=13 P=32
+######## submit L=15360 steps=13 P=48 ########
+21985604 L=15360 steps=13 P=48
+######## submit L=49152 steps=4 P=1 ########
+21985605 L=49152 steps=4 P=1
+######## submit L=49152 steps=4 P=2 ########
+21985606 L=49152 steps=4 P=2
+######## submit L=49152 steps=4 P=4 ########
+21985607 L=49152 steps=4 P=4
+######## submit L=49152 steps=4 P=8 ########
+21985608 L=49152 steps=4 P=8
+######## submit L=49152 steps=4 P=12 ########
+21985609 L=49152 steps=4 P=12
+######## submit L=49152 steps=4 P=16 ########
+21985610 L=49152 steps=4 P=16
+######## submit L=49152 steps=4 P=24 ########
+21985611 L=49152 steps=4 P=24
+######## submit L=49152 steps=4 P=32 ########
+21985612 L=49152 steps=4 P=32
+######## submit L=49152 steps=4 P=48 ########
+21985613 L=49152 steps=4 P=48
+grid/sweep.sh: line 34: ne: command not found
+Zgłoszono joby. Lista: grid/submitted_jobs.txt

@@ -1,25 +1,57 @@
-"""Numba CPU kernels: Metropolis flips (lockstep batches)."""
+"""Numba CPU kernels: lockstep Metropolis (jak v2)."""
 
 from __future__ import annotations
 
-import numba
 import numpy as np
-
-MODE_BORDER = 0
-MODE_SMART = 1
+from numba import njit
 
 
-@numba.njit(cache=True)
-def neighbor_sum(spins: np.ndarray, i: int, j: int, L: int) -> int:
-    s = 0
-    s += spins[i - 1, j]
-    s += spins[i + 1, j]
-    s += spins[i, (j - 1) % L]
-    s += spins[i, (j + 1) % L]
-    return s
+@njit(cache=True)
+def try_flip(spins: np.ndarray, i: int, j: int, u: float, w4: float, w8: float) -> bool:
+    L = spins.shape[1]
+    jl = j - 1 if j > 0 else L - 1
+    jr = j + 1 if j < L - 1 else 0
+    s = spins[i, j]
+    nb = spins[i - 1, j] + spins[i + 1, j] + spins[i, jl] + spins[i, jr]
+    dE = 2 * s * nb
+    if dE <= 0 or (dE == 4 and u < w4) or (dE == 8 and u < w8):
+        spins[i, j] = -s
+        return True
+    return False
 
 
-@numba.njit(cache=True)
+@njit(cache=True)
+def run_until_edge(
+    spins: np.ndarray,
+    sites: np.ndarray,
+    U: np.ndarray,
+    k: int,
+    w4: float,
+    w8: float,
+) -> tuple[int, int, bool, int]:
+    """Próby od indeksu k do trafienia w wiersz 1 lub h pasu. Zwraca (k_next, edge, accepted_at_edge, n_accepted)."""
+    h = spins.shape[0] - 2
+    L = spins.shape[1]
+    n = sites.shape[0]
+    n_accepted = 0
+    accepted_at_edge = False
+    while k < n:
+        i = sites[k] // L + 1
+        j = sites[k] % L
+        if try_flip(spins, i, j, U[k], w4, w8):
+            n_accepted += 1
+            accepted_at_edge = True
+        else:
+            accepted_at_edge = False
+        k += 1
+        if i == 1:
+            return k, 1, accepted_at_edge, n_accepted
+        if i == h:
+            return k, 2, accepted_at_edge, n_accepted
+    return k, 0, accepted_at_edge, n_accepted
+
+
+@njit(cache=True)
 def local_energy_magnetization(spins: np.ndarray, L: int) -> tuple[float, float]:
     h = spins.shape[0] - 2
     e = 0.0
@@ -33,142 +65,9 @@ def local_energy_magnetization(spins: np.ndarray, L: int) -> tuple[float, float]
     return e, m
 
 
-@numba.njit(cache=True)
-def find_next_border(rows: np.ndarray, start: int, n: int, h: int) -> int:
-    """Pierwszy indeks >= start, którego spin lezy na poziomej granicy poddomeny."""
-    for k in range(start, n):
-        gr = int(rows[k])
-        owner = gr // h
-        lr = gr - owner * h + 1
-        if lr == 1 or lr == h:
-            return k
-    return n
-
-
-@numba.njit(cache=True)
-def owner_stale_at(
-    rows: np.ndarray,
-    cols: np.ndarray,
-    k: int,
-    row0: int,
-    row1: int,
-    stale_top: np.ndarray,
-    stale_bot: np.ndarray,
-) -> int:
-    gr = int(rows[k])
-    if gr < row0 or gr >= row1:
-        return 0
-    lr = gr - row0 + 1
-    gc = int(cols[k])
-    if lr == 1 and stale_bot[gc]:
-        return 1
-    if lr == row1 - row0 and stale_top[gc]:
-        return 1
-    return 0
-
-
-@numba.njit(cache=True)
-def run_chunk(
-    spins: np.ndarray,
-    rows: np.ndarray,
-    cols: np.ndarray,
-    uacc: np.ndarray,
-    start: int,
-    end: int,
-    row0: int,
-    row1: int,
-    mode: int,
-    stale_top: np.ndarray,
-    stale_bot: np.ndarray,
-    exp_tab: np.ndarray,
-    beta: float,
-    L: int,
-) -> tuple[int, int]:
-    """Próby Metropolisa dla indeksów [start, end) — bez spinów brzegowych poddomen."""
-    accepted = 0
-    attempted = 0
-    h = spins.shape[0] - 2
-    for k in range(start, end):
-        gr = int(rows[k])
-        gc = int(cols[k])
-        if gr < row0 or gr >= row1:
-            continue
-        lr = gr - row0 + 1
-        if lr == 1 or lr == h:
-            continue
-        attempted += 1
-        s = spins[lr, gc]
-        nn = neighbor_sum(spins, lr, gc, L)
-        de = 2 * s * nn
-        if de <= 0:
-            accept = True
-        else:
-            di = int(de)
-            if di >= len(exp_tab):
-                pacc = np.exp(-beta * de)
-            else:
-                pacc = exp_tab[di]
-            accept = uacc[k] < pacc
-        if accept:
-            spins[lr, gc] = -s
-    return accepted, attempted
-
-
-@numba.njit(cache=True)
-def flip_one(
-    spins: np.ndarray,
-    rows: np.ndarray,
-    cols: np.ndarray,
-    uacc: np.ndarray,
-    k: int,
-    row0: int,
-    row1: int,
-    mode: int,
-    stale_top: np.ndarray,
-    stale_bot: np.ndarray,
-    exp_tab: np.ndarray,
-    beta: float,
-    L: int,
-) -> tuple[int, int]:
-    """Pojedyncza próba na indeksie k (spin brzegowy lub wewnętrzny)."""
-    gr = int(rows[k])
-    gc = int(cols[k])
-    if gr < row0 or gr >= row1:
-        return 0, 0
-    h = spins.shape[0] - 2
-    lr = gr - row0 + 1
-    attempted = 1
-    s = spins[lr, gc]
-    nn = neighbor_sum(spins, lr, gc, L)
-    de = 2 * s * nn
-    if de <= 0:
-        accept = True
-    else:
-        di = int(de)
-        if di >= len(exp_tab):
-            pacc = np.exp(-beta * de)
-        else:
-            pacc = exp_tab[di]
-        accept = uacc[k] < pacc
-    if accept:
-        spins[lr, gc] = -s
-        if mode == MODE_SMART:
-            if lr == 1:
-                stale_bot[gc] = True
-            if lr == h:
-                stale_top[gc] = True
-        return 1, attempted
-    return 0, attempted
-
-
 def warmup_jit(L: int = 8, h: int = 4) -> None:
     spins = np.ones((h + 2, L), dtype=np.int8)
-    rows = np.arange(L * L, dtype=np.int32) % h
-    cols = np.arange(L * L, dtype=np.int32) % L
-    uacc = np.random.random(L * L)
-    stale = np.zeros(L, dtype=np.bool_)
-    exp_tab = np.array([0.0, np.exp(-1.0)], dtype=np.float64)
-    find_next_border(rows, 0, len(rows), h)
-    run_chunk(spins, rows, cols, uacc, 0, 4, 0, h, MODE_BORDER, stale, stale, exp_tab, 1.0, L)
-    flip_one(spins, rows, cols, uacc, 0, 0, h, MODE_BORDER, stale, stale, exp_tab, 1.0, L)
+    sites = np.array([0, 1], dtype=np.int32)
+    U = np.array([0.5, 0.5], dtype=np.float64)
+    run_until_edge(spins, sites, U, 0, 0.5, 0.5)
     local_energy_magnetization(spins, L)

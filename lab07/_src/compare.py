@@ -139,6 +139,79 @@ def metric_tables(agg: dict, platform: str, L: int) -> list[dict]:
     return rows
 
 
+SYNC_LINESTYLES = {"border": "-", "smart": "--"}
+
+
+def plot_all_sizes(
+    rows: list[dict],
+    metric: str,
+    platform: str,
+    out_path: Path,
+) -> None:
+    if not rows:
+        return
+    by_key: dict[tuple[int, str], list[dict]] = defaultdict(list)
+    for r in rows:
+        by_key[(r["L"], r["sync"])].append(r)
+    workers = sorted({int(r["workers"]) for r in rows})
+    Ls = sorted({k[0] for k in by_key})
+    cmap = plt.colormaps.get_cmap("tab10")
+    color_for_L = {L: cmap(i % 10) for i, L in enumerate(Ls)}
+
+    fig, ax = plt.subplots(figsize=(10, 6))
+    if metric == "speedup" and workers:
+        p_ideal = np.asarray(workers, dtype=np.float64)
+        ax.plot(
+            p_ideal,
+            p_ideal,
+            "k--",
+            linewidth=1.8,
+            label="idealne S = P",
+            zorder=1,
+        )
+    if metric == "efficiency":
+        ax.axhline(
+            1.0,
+            color="k",
+            linestyle="--",
+            linewidth=1.8,
+            label="idealne E = 1",
+            zorder=1,
+        )
+
+    for (L, sync) in sorted(by_key.keys()):
+        pts = sorted(by_key[(L, sync)], key=lambda x: x["workers"])
+        xs = [p["workers"] for p in pts]
+        ys = [p[metric] for p in pts]
+        ax.plot(
+            xs,
+            ys,
+            marker="o",
+            color=color_for_L[L],
+            linestyle=SYNC_LINESTYLES.get(sync, "-"),
+            linewidth=1.6,
+            markersize=5,
+            label=f"L={L}, {sync}",
+        )
+
+    ax.set_xscale("log", base=2)
+    if metric == "speedup":
+        ax.set_yscale("log", base=2)
+    ax.set_xticks(workers)
+    ax.set_xticklabels([str(w) for w in workers])
+    ylab = {"speedup": "przyspieszenie S", "efficiency": "efektywność E"}.get(
+        metric, metric
+    )
+    ax.set_xlabel("liczba procesów P")
+    ax.set_ylabel(ylab)
+    ax.set_title(f"[{platform}] {metric} vs P — wszystkie L")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8, loc="best")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def plot_metric_vs_p(
     rows: list[dict],
     metric: str,
@@ -277,6 +350,18 @@ def process_platform(agg: dict, platform: str, compare_dir: Path) -> None:
                 plat_dir / f"{fname}_L{L}.png",
             )
         write_tex_table(rows, tex_dir / f"metrics_{platform}_L{L}.tex", platform, L)
+
+    if all_rows:
+        for metric, fname in (
+            ("speedup", "speedup_all_L"),
+            ("efficiency", "efficiency_all_L"),
+        ):
+            plot_all_sizes(
+                all_rows,
+                metric,
+                platform,
+                plat_dir / f"{fname}.png",
+            )
 
     write_summary_csv(all_rows, plat_dir / "summary.csv")
 

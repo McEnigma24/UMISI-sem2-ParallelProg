@@ -20,7 +20,7 @@ if [[ "$MODE" == "grid" ]]; then
     NP="${SLURM_NTASKS:?SLURM_NTASKS required}"
     P="$NP"
     launch_mpi() {
-        mpirun -np "$NP" uv run python _src/ising.py "$@"
+        uv run mpiexec -n "$NP" python _src/ising.py "$@"
     }
 else
     NP="$P"
